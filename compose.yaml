@@ -69,8 +69,10 @@ services:
       - SERVICE_TOKEN=${DYNAMIC_MIND_TOKEN}
     networks:
       - xinchao-nian
+      # Haven 适配：实际 OB 是独立部署的 ombre-brain-ying，接入其所在网络以解析容器名
+      - haven-ombre
     ports:
-      - "18110:18110"
+      - "127.0.0.1:18110:18110"
     volumes:
       # 命名卷：心潮以 node 用户跑，bind-mount 的 host 目录 root 所有会 EACCES；命名卷由 docker
       # 用镜像内 /app/state 的 node 所有权初始化，一键部署不需手动 chown。
@@ -101,6 +103,9 @@ services:
 networks:
   xinchao-nian:
     driver: bridge
+  haven-ombre:
+    external: true
+    name: haven-ombre_default
 
 volumes:
   xinchao-state:   # 心潮动态状态（state.json/oauth）
