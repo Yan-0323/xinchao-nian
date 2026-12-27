@@ -47,8 +47,8 @@ services:
       - TUNNEL_EDGE=${TUNNEL_EDGE-region1.v2.argotunnel.com:7844,region2.v2.argotunnel.com:7844}
       - TUNNEL_TRANSPORT_PROTOCOL=${TUNNEL_TRANSPORT_PROTOCOL:-http2}
     volumes:
-      # 命名卷：docker 管理权限（OB 首启在此生成 config + embeddings + 桶目录），一键部署免踩权限坑
-      - ombre-buckets:/app/buckets
+      # Haven 适配：OB 数据目录改用本地挂载（与独立部署的 ombre-brain-ying 共用同一份记忆数据）
+      - /home/ubuntu/xinchao-nian-data:/app/buckets
     networks:
       - xinchao-nian
 
@@ -62,22 +62,20 @@ services:
     container_name: ombre-dynamic-mind
     restart: unless-stopped
     env_file: .env
-    depends_on:
-      - ombre-brain
     environment:
-      # 心潮调 OB 走内部网络（容器名解析），不经公网
-      - OMBRE_MCP_URL=${OMBRE_MCP_URL:-http://ombre-brain:8000/mcp}
+      # 心潮调 OB 走内部网络（容器名解析）；Haven 适配：实际 OB 是独立部署的 ombre-brain-ying
+      - OMBRE_MCP_URL=${OMBRE_MCP_URL:-http://ombre-brain-ying:8000/mcp}
       # 同一枚内部令牌供心潮 HTTP API 鉴权和 OB sidecar 反向读取。
       - SERVICE_TOKEN=${DYNAMIC_MIND_TOKEN}
     networks:
       - xinchao-nian
     ports:
-      - "127.0.0.1:18110:18110"
+      - "18110:18110"
     volumes:
       # 命名卷：心潮以 node 用户跑，bind-mount 的 host 目录 root 所有会 EACCES；命名卷由 docker
       # 用镜像内 /app/state 的 node 所有权初始化，一键部署不需手动 chown。
       - xinchao-state:/app/state
-      - ombre-buckets:/ombre-buckets:ro
+      - /home/ubuntu/xinchao-nian-data:/ombre-buckets:ro
       # 4.0：把配置目录挂进来，改 xinchao/configs/ 里的 interaction-rules.json、attention-rules.json 一分钟内生效，不用重建
       - ./xinchao/configs:/app/configs:ro
     read_only: true
@@ -105,5 +103,4 @@ networks:
     driver: bridge
 
 volumes:
-  ombre-buckets:   # OB 记忆数据（config/embeddings/桶）
   xinchao-state:   # 心潮动态状态（state.json/oauth）

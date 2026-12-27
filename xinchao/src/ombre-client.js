@@ -170,19 +170,45 @@ export class OmbreClient {
   // 梦的原料（3.3）：OB 的 dream 是"最近 N 小时有变动的记忆全量"——记忆正在被消化的东西。
   // 按桶拆开，去掉技术/事务类，保留主题、情感坐标和正文，封顶 maxChars。
   async digestMaterial(windowHours = 48, { maxChars = 5000, maxBuckets = 8, exclude = DREAM_EXCLUDE_DOMAINS } = {}) {
-    const result = await this.call('dream', { window_hours: windowHours }, 30000);
-    const text = extractText(result);
-    const blocks = text.split(/\n---\n/).map((b) => b.trim()).filter((b) => /^\[/.test(b));
-    const picked = [];
-    for (const block of blocks) {
-      const head = block.split('\n')[0];
-      const domains = ((head.match(/主题[:：]\s*([^\s]+)/) || [])[1] || '').split(/[,，]/).filter(Boolean);
+    // Haven 适配：OB 未提供 dream 工具，改用 list_buckets_light + read_bucket
+    // 拉取最近 windowHours 小时有变动的记忆桶，保留原有的主题过滤与封顶逻辑。
+    const since = Date.now() - windowHours * 3_600_000;
+    const listResult = await this.call('list_buckets_light', { limit: 500 }, 30000);
+    const listText = extractText(listResult);
+    let rawBuckets = [];
+    try {
+      const parsed = JSON.parse(listText);
+      rawBuckets = Array.isArray(parsed) ? parsed : (parsed.buckets ?? parsed.items ?? []);
+    } catch { rawBuckets = []; }
+    const candidates = [];
+    for (const bucket of rawBuckets) {
+      const rawDomains = Array.isArray(bucket.domain) ? bucket.domain : String(bucket.domain ?? bucket.domains ?? '').split(/[,，]/);
+      const domains = rawDomains.map((d) => String(d).trim()).filter(Boolean);
       if (domains.some((d) => exclude.has(d))) continue;
-      const id = (block.match(/^ID:\s*([a-f0-9]+)/m) || [])[1] || null;
-      const va = head.match(/V(-?[\d.]+)\/A(-?[\d.]+)/);
-      const body = block.split('\n').slice(1).filter((l) => !/^ID:|^👣|^↳/.test(l)).join('\n').trim();
+      const ts = Date.parse(bucket.updated ?? bucket.last_touched ?? bucket.created ?? '') || 0;
+      if (ts && ts < since) continue;
+      const v = Number(bucket.valence);
+      const a = Number(bucket.arousal);
+      candidates.push({ id: bucket.bucket_id ?? bucket.id ?? null, domains, valence: Number.isFinite(v) ? v : null, arousal: Number.isFinite(a) ? a : null, updated: ts });
+    }
+    candidates.sort((x, y) => y.updated - x.updated);
+    const picked = [];
+    const blocks = [];
+    for (const cand of candidates) {
+      if (!cand.id) continue;
+      let body = '';
+      try {
+        const readResult = await this.call('read_bucket', { bucket_id: cand.id }, 20000);
+        const raw = extractText(readResult).trim();
+        // Haven 适配：read_bucket 返回整段 JSON，只取 content 正文做素材
+        try {
+          const obj = JSON.parse(raw);
+          body = String(obj.content ?? raw).trim();
+        } catch { body = raw; }
+      } catch { body = ''; }
       if (!body) continue;
-      picked.push({ id, domains, valence: va ? Number(va[1]) : null, arousal: va ? Number(va[2]) : null, text: body.slice(0, 900) });
+      picked.push({ id: cand.id, domains: cand.domains, valence: cand.valence, arousal: cand.arousal, text: body.slice(0, 900) });
+      blocks.push(body);
       if (picked.length >= maxBuckets) break;
     }
     let out = '';
